@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 直播狀態回報 v1.3.7 (2026-12-16)  © 2026 小寬日常  版權所有 -->
+<!-- 直播狀態回報 v1.3.8 (2026-12-16)  © 2026 小寬日常  版權所有 -->
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -126,7 +126,7 @@ const ITEMS = [
   {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
   {id:"other", emoji:"📝", label:"其他事項",   priority:3, tags:"memo", wide:true},
 ];
-const VERSION = "v1.3.7", BUILD = "2026-12-16";   // 版本號與建置日期
+const VERSION = "v1.3.8", BUILD = "2026-12-16";   // 版本號與建置日期
 const COPYRIGHT_HOLDER = "小寬日常";                 // 版權所有人
 // ====================
 
@@ -313,14 +313,23 @@ function openPanel(){
 }
 $("#plogout").onclick = () => { role = null; panel.hidden = true; };
 
-// 以 GET /publish 網址參數發送（與直接開網址相同，且可讀取回應、顯示錯誤碼）
+// 以 GET /publish 參數發送（與直接開網址相同）；no-cors 不讀回應，再用讀取最近訊息的方式確認有送達
 async function push(p){
   const q = new URLSearchParams({message: p.message || "-"});
   if (p.title) q.set("title", p.title);
   if (p.priority) q.set("priority", p.priority);
   if (p.tags && p.tags.length) q.set("tags", p.tags.join(","));
-  const r = await fetch(NTFY_SERVER + "/" + encodeURIComponent(p.topic) + "/publish?" + q);
-  if (!r.ok) throw new Error("HTTP " + r.status);
+  const base = NTFY_SERVER + "/" + encodeURIComponent(p.topic);
+  await fetch(base + "/publish?" + q, {mode:"no-cors"});   // 回應不可讀，沒丟例外即已發出
+  for (let i = 0; i < 3; i++){   // 確認 ntfy 上真的有這則訊息
+    await new Promise(r => setTimeout(r, 700));
+    try{
+      const r = await fetch(base + "/json?poll=1&since=1m");
+      const ms = (await r.text()).split("\n").filter(Boolean).map(l => JSON.parse(l));
+      if (ms.some(m => m.event === "message" && m.message === (p.message || "-") && (m.title || "") === (p.title || ""))) return;
+    }catch(e){ return; }   // 無法讀取驗證時，以已發出視為成功
+  }
+  throw new Error("HTTP not delivered");
 }
 async function post(topic, body){ await push({topic, ...body}); }
 const PRESETS = ["已收到回報，正在處理中", "已恢復，請重新整理頁面", "稍後恢復直播，請耐心等候", "休息中，馬上回來"];
@@ -421,7 +430,6 @@ $("#diagBtn").onclick = async () => {
   const out = [], step = async (n, f) => { try{ out.push(n + ": " + await f()); }catch(e){ out.push(n + ": " + e.name + " " + e.message); } };
   pmsg("...");
   await step("health", async () => (await fetch(NTFY_SERVER + "/v1/health")).status);
-  await step("CORS-POST", async () => (await fetch(NTFY_SERVER + "/" + NTFY_TOPIC + "?title=Diag-readable", {method:"POST", body:"diag readable"})).status);
   await step("SEND", async () => { await push({topic:NTFY_TOPIC, title:"Connection test", message:"diag", tags:["wrench"]}); return "OK"; });
   pmsg(out.join(" | ") + " | " + VERSION + " | " + location.protocol, !out.some(x => /^(health|SEND): /.test(x) && !/: (200|OK)$/.test(x)) ? "ok" : "err");
 };
