@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 直播狀態回報 v1.3.8 (2026-12-16)  © 2026 小寬日常  版權所有 -->
+<!-- 直播狀態回報 v1.3.9 (2026-12-16)  © 2026 小寬日常  版權所有 -->
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -126,7 +126,7 @@ const ITEMS = [
   {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
   {id:"other", emoji:"📝", label:"其他事項",   priority:3, tags:"memo", wide:true},
 ];
-const VERSION = "v1.3.8", BUILD = "2026-12-16";   // 版本號與建置日期
+const VERSION = "v1.3.9", BUILD = "2026-12-16";   // 版本號與建置日期
 const COPYRIGHT_HOLDER = "小寬日常";                 // 版權所有人
 // ====================
 
@@ -320,14 +320,22 @@ async function push(p){
   if (p.priority) q.set("priority", p.priority);
   if (p.tags && p.tags.length) q.set("tags", p.tags.join(","));
   const base = NTFY_SERVER + "/" + encodeURIComponent(p.topic);
-  await fetch(base + "/publish?" + q, {mode:"no-cors"});   // 回應不可讀，沒丟例外即已發出
+  const url = base + "/publish?" + q, NR = "no-referrer";
+  const methods = [   // 依序嘗試不同的發送方式，直到確認送達
+    ["fetch", () => fetch(url, {mode:"no-cors", referrerPolicy:NR, credentials:"omit"})],
+    ["img", () => new Promise(r => { const im = new Image(); im.referrerPolicy = NR; im.onload = im.onerror = r; im.src = url; setTimeout(r, 2500); })],
+    ["iframe", () => { const f = document.createElement("iframe"); f.hidden = true; f.referrerPolicy = NR; f.src = url; document.body.appendChild(f); setTimeout(() => f.remove(), 5000); }]
+  ];
+  for (const [name, send] of methods){
+  try{ await send(); }catch(e){ continue; }   // 回應不可讀，沒丟例外即已發出
   for (let i = 0; i < 3; i++){   // 確認 ntfy 上真的有這則訊息
     await new Promise(r => setTimeout(r, 700));
     try{
       const r = await fetch(base + "/json?poll=1&since=1m");
       const ms = (await r.text()).split("\n").filter(Boolean).map(l => JSON.parse(l));
-      if (ms.some(m => m.event === "message" && m.message === (p.message || "-") && (m.title || "") === (p.title || ""))) return;
+      if (ms.some(m => m.event === "message" && m.message === (p.message || "-") && (m.title || "") === (p.title || ""))) return name;
     }catch(e){ return; }   // 無法讀取驗證時，以已發出視為成功
+  }
   }
   throw new Error("HTTP not delivered");
 }
@@ -430,8 +438,8 @@ $("#diagBtn").onclick = async () => {
   const out = [], step = async (n, f) => { try{ out.push(n + ": " + await f()); }catch(e){ out.push(n + ": " + e.name + " " + e.message); } };
   pmsg("...");
   await step("health", async () => (await fetch(NTFY_SERVER + "/v1/health")).status);
-  await step("SEND", async () => { await push({topic:NTFY_TOPIC, title:"Connection test", message:"diag", tags:["wrench"]}); return "OK"; });
-  pmsg(out.join(" | ") + " | " + VERSION + " | " + location.protocol, !out.some(x => /^(health|SEND): /.test(x) && !/: (200|OK)$/.test(x)) ? "ok" : "err");
+  await step("SEND", async () => { return "OK(" + await push({topic:NTFY_TOPIC, title:"Connection test", message:"diag", tags:["wrench"]}) + ")"; });
+  pmsg(out.join(" | ") + " | " + VERSION + " | " + location.protocol, !out.some(x => /^(health|SEND): /.test(x) && !/: (200|OK)/.test(x)) ? "ok" : "err");
 };
 setPaused(false);
 $("#cdNow").textContent = "（目前：" + COOLDOWN_SEC + " 秒）";
